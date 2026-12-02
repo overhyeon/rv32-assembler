@@ -6,7 +6,7 @@
 - 작성자: **이상현** (학번: 20223187) — 개인 과제 (1인 수행)
 - 과목: 시스템 소프트웨어 / 기한: 2026-12-07
 
-> **AI 사용**: 이 저장소는 AI(Claude)를 사용해 만들었습니다. 사용한 프롬프트 전체는 [`docs/PROMPTS.md`](docs/PROMPTS.md) 에 있습니다.
+> **AI 사용**: 이 저장소는 AI(Claude)를 사용해 만들었습니다. 개발·검증에 사용한 주요 프롬프트와 진행 과정은 [`docs/PROMPTS.md`](docs/PROMPTS.md) 에 있습니다.
 
 ---
 
@@ -15,7 +15,7 @@
 | 경로 | 내용 |
 |---|---|
 | `rvasm.py` | **어셈블러 본체** (Python 3, 표준 라이브러리만 사용, 단일 파일) |
-| `run_tests.sh` | 전체 검증을 한 번에 실행하는 스크립트 (7단계) |
+| `run_tests.sh` | 전체 검증을 한 번에 실행하는 스크립트 (7단계) — `bash run_tests.sh` |
 | `examples/asm_example1~4.s` | 교수님이 배포한 동작 확인 예제 4개 (원본 그대로, 수정 없음) |
 | `examples/slide_demo.s` | 과제 슬라이드의 `prog.lst` 예시와 같은 프로그램 |
 | `examples/*.bin` `*.lst` `*.elf` | 위 예제를 rvasm 으로 어셈블한 결과물 |
@@ -30,6 +30,7 @@
 | [`docs/DESIGN.md`](docs/DESIGN.md) | **어셈블러 동작 디테일**: 구조, Pass 1/2, 인코딩, 가상 명령, 지시어, 설계 결정 |
 | [`docs/VERIFICATION.md`](docs/VERIFICATION.md) | **검증 과정과 결과**: 검증 전략, 결과, 개발 중 발견한 오류와 수정 내역 |
 | [`docs/PROMPTS.md`](docs/PROMPTS.md) | **AI 프롬프트 기록**: 초기 생성·검증에 사용한 프롬프트 원문 |
+| 동작 영상 | https://www.youtube.com/watch?v=tfO0NhSLDTM — 예제 1(스톱워치)·예제 4(명령 해석기)를 어셈블 → .bin raw 로드 → 실행 |
 
 ## 2. 사용법
 
@@ -69,9 +70,9 @@ python3 rvasm.py prog.s -o out.bin -l out.lst
 | 출력 | `.bin` (필수), `.lst` (주소·기계어·소스·확장·심볼표), `.elf` (선택) |
 | 미리 정의 심볼 | `TEXT_START` `_data_start` `_bss_start` `_bss_end` `_stack_top` (+ `_text_start` `_end`) |
 
-교수님 말씀(과제 설명 녹음)대로 AI 사용 시에는 "구현하지 않아도 되는 것"도 예제가 쓰는 것은 모두 지원합니다. 배포 예제 4개는 **원본을 한 글자도 고치지 않고** 어셈블됩니다.
+과제 안내("AI를 쓰는 경우엔, 예제의 내용이 모두 돌아야 함")에 따라 슬라이드에서 "구현하지 않아도 되는 것"이었던 항목도 예제가 쓰는 것은 모두 지원합니다. 배포 예제 4개는 **원본을 한 글자도 고치지 않고** 어셈블됩니다.
 
-## 5. 검증 요약 (`./run_tests.sh`)
+## 5. 검증 요약 (`bash run_tests.sh`)
 
 | 단계 | 내용 | 결과 |
 |---|---|---|

@@ -1,9 +1,9 @@
 # 검증 과정과 결과
 
-> 교수님 말씀(과제 설명 녹음): *"AI로 하면 검증이 제일 중요하다. 일부러 예제에 에러를 집어넣어서 어떻게 처리되는지 확인하는 과정, 그리고 검증 과정을 제대로 하고 있다는 것"*
+> 과제 안내: *"검증 과정과 에러가 난 부분과 어떻게 수정했는지"* 를 문서로 남길 것
 
 이 문서는 **무엇을, 왜, 어떻게 검증했고, 그 과정에서 무엇이 틀렸고 어떻게 고쳤는지** 를 기록합니다.
-모든 검증은 `./run_tests.sh` 한 번으로 다시 실행할 수 있습니다.
+모든 검증은 `bash run_tests.sh` 한 번으로 다시 실행할 수 있습니다.
 
 ---
 
@@ -202,7 +202,10 @@ seed 1~30 (각 500줄) + `fuzz_sample.s`(seed 2026, 600줄) = **31개 프로그�
 | 예제 3 VGA | ![](images/cpulator_ex3_vga.jpg) |
 | 예제 4 셸 | ![](images/cpulator_ex4_shell.jpg) |
 
-**동영상 링크** (제출 폼에도 기재): *(촬영 후 추가)*
+**동영상 링크** (제출 폼에도 기재): https://www.youtube.com/watch?v=tfO0NhSLDTM
+
+- 0:00 예제 1 어셈블 (`python3 rvasm.py examples/asm_example1.s` → 716 B) → CPUlator raw 로드 → pc 10000 → 실행 → KEY0 시작/정지
+- 1:35 새로고침 → 예제 4 어셈블 (2380 B) → 로드 → 실행 → `HELP`, `LED 0x155`, `HEX 1234`, `SW`(0x8A = 138), `TIMER 500`
 
 
 ---
@@ -210,7 +213,7 @@ seed 1~30 (각 500줄) + `fuzz_sample.s`(seed 2026, 600줄) = **31개 프로그�
 ## 5. 다시 실행하기
 
 ```bash
-./run_tests.sh               # 전체 (LLVM 이 없으면 3~5단계는 건너뜀)
+bash run_tests.sh            # 전체 (LLVM 이 없으면 3~5단계는 건너뜀)
 python3 tests/test_errors.py # 오류 검출만
 python3 tests/test_run.py    # 실행 테스트만
 python3 tests/llvm_compare.py examples/*.s
