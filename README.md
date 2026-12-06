@@ -34,6 +34,7 @@ python3 rvasm.py prog.s -o out.bin -l out.lst     # 출력 이름 지정
 - `.bin` : text ‖ 0 패딩 ‖ data (data 는 16바이트 경계). 파일 오프셋 = 주소 − 0x00010000. `.bss` 는 포함하지 않음
 - `.lst` : 주소 · 기계어 · 원본 소스, 가상 명령의 확장 결과, 심볼 테이블
 - 오류가 있으면 `파일:줄: 오류: 메시지` 를 모두 출력하고 `.bin` 을 만들지 않음 (종료 코드 1)
+- 과제 범위 밖의 명령·지시어(실수 명령, `.section`, `.macro` 등)는 "지원하지 않는 명령/지시어" 오류로 처리
 - 요구 사항: Python 3.8 이상
 
 ## 3. CPUlator 에서 실행하기
@@ -48,11 +49,10 @@ python3 rvasm.py prog.s -o out.bin -l out.lst     # 출력 이름 지정
 | 구분 | 내용 |
 |---|---|
 | CPU 명령 | **56개 전부** — RV32I 40, M 확장 8, Zicsr 6 + `mret`, `wfi` |
-| 가상 명령 | 과제 표 20개 + 예제가 쓰는 `csrs` `bgtz` `bltz` 등, 피연산자 1개 `jal` |
-| 지시어 | 과제 표 11개 |
+| 가상 명령 | 과제 표 20개 |
+| 지시어 | 과제 표 11개 (`.text .data .bss .globl/.global .equ .byte .half .word .ascii .asciz .space .align`) |
 | 문법 | 주석, 라벨, 10/16/2진수, 문자 상수, `.equ` 상수, 메모리 피연산자 `imm(rs1)`·`(rs1)` |
-| 예제 지원을 위해 추가 | 상수 수식 (`(1 << IRQ) \| 3`, `SCREEN_H * 512 / 4`, `-'a' + 10`) — 과제 안내 "AI를 쓰는 경우엔 예제의 내용이 모두 돌아야 함" |
-| 그 밖의 추가 | `%hi()` `%lo()`, 지역 라벨 `1:` `1b` `1f`, RV32F 명령, `.float` `.dword` 등, 선택 출력 `--elf` |
+| 예제 실행을 위해 필요한 것 | 배포 예제가 쓰는 상수 수식 (`(1 << IRQ) \| 3`, `SCREEN_H * 512 / 4`, `-'a' + 10`), 가상 명령 `csrs` `bgtz` `bltz`, 피연산자 1개 `jal` — 과제 안내 "AI를 쓰는 경우엔 예제의 내용이 모두 돌아야 함" |
 | 미리 정의 심볼 | `TEXT_START` `_data_start` `_bss_start` `_bss_end` `_stack_top` |
 
 ## 5. 검증 요약

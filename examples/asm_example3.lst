@@ -349,11 +349,9 @@ SW_BASE                  FF200040  =
 KEY_BASE                 FF200050  =
 PIXEL_BUF_CTRL_BASE      FF203020  =
 TEXT_START               00010000  *
-_text_start              00010000  *
 _data_start              00010320  *
 _bss_end                 00010380  *
 _bss_start               00010380  *
-_end                     00010380  *
 _stack_top               00040000  *
 
 ; SEC: T=.text  D=.data  B=.bss  ==.equ 상수  *=미리 정의된 심볼  G=.globl

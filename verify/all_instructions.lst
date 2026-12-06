@@ -143,11 +143,9 @@ buf                      00010170  B
 SMALL                    00000064  =
 LEDR                     FF200000  =
 TEXT_START               00010000  *
-_text_start              00010000  *
 _data_start              00010150  *
 _bss_start               00010170  *
 _bss_end                 000101B0  *
-_end                     000101B0  *
 _stack_top               00040000  *
 
 ; SEC: T=.text  D=.data  B=.bss  ==.equ 상수  *=미리 정의된 심볼  G=.globl

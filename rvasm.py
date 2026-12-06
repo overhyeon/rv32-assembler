@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """
-rvasm.py — 최소 기능 RV32IM (+Zicsr) 어셈블러
+rvasm.py — RV32IM (+Zicsr) 어셈블러 (시스템 소프트웨어 과제)
 
   입력 : prog.s  (단일 소스 파일)
   출력 : prog.bin (text ‖ 0패딩 ‖ data, 0x00010000 에 로드하는 raw 이미지)
          prog.lst (주소 · 기계어 · 소스 리스팅 + 심볼 테이블)
-         prog.elf (선택, --elf : CPUlator 의 "Load ELF" 로 바로 올릴 수 있는 실행 파일)
 
   구조 : Pass 1 (주소 배정) → 섹션 배치 → Pass 2 (인코딩) → 출력
-  오류가 하나라도 있으면 .bin / .elf 를 만들지 않는다.
+  오류가 하나라도 있으면 .bin 을 만들지 않는다.
 
 사용법:
   python3 rvasm.py prog.s                # prog.bin, prog.lst 생성
-  python3 rvasm.py prog.s -o out.bin --elf out.elf
+  python3 rvasm.py prog.s -o out.bin -l out.lst
 """
 
 import argparse
@@ -42,14 +41,8 @@ REGS["fp"] = 8
 
 # ── CSR 이름 → 번호 ─────────────────────────────────────────────────────────
 CSRS = {
-    "mstatus": 0x300, "misa": 0x301, "mie": 0x304, "mtvec": 0x305,
-    "mscratch": 0x340, "mepc": 0x341, "mcause": 0x342, "mtval": 0x343,
-    "mip": 0x344, "mhartid": 0xF14,
-    # 읽기 전용 카운터 (있으면 편리)
-    "cycle": 0xC00, "time": 0xC01, "instret": 0xC02,
-    "cycleh": 0xC80, "timeh": 0xC81, "instreth": 0xC82,
-    "mcycle": 0xB00, "minstret": 0xB02, "mcycleh": 0xB80, "minstreth": 0xB82,
-    "mvendorid": 0xF11, "marchid": 0xF12, "mimpid": 0xF13,
+    "mstatus": 0x300, "mie": 0x304, "mtvec": 0x305, "mscratch": 0x340,
+    "mepc": 0x341, "mcause": 0x342, "mtval": 0x343, "mip": 0x344, "mhartid": 0xF14,
 }
 
 # ── 실제 CPU 명령 56개 ─────────────────────────────────────────────────────
@@ -80,62 +73,24 @@ FIXED = {
     "mret": 0x30200073, "wfi": 0x10500073,
 }
 
-# ── F 확장 (RV32F, 단정도 실수) — 과제 범위 밖이지만 수업 자료(RV32IMF)에 맞춰 지원 ──
-FREGS = {f"f{i}": i for i in range(32)}
-FREGS.update({f"ft{i}": i for i in range(8)})
-FREGS.update({"fs0": 8, "fs1": 9})
-FREGS.update({f"fa{i}": 10 + i for i in range(8)})
-FREGS.update({f"fs{i}": 16 + i for i in range(2, 12)})
-FREGS.update({f"ft{i}": 20 + i for i in range(8, 12)})
-_FABI = [f"ft{i}" for i in range(8)] + ["fs0", "fs1"] + [f"fa{i}" for i in range(8)] + \
-    [f"fs{i}" for i in range(2, 12)] + [f"ft{i}" for i in range(8, 12)]
-ROUNDING = {"rne": 0, "rtz": 1, "rdn": 2, "rup": 3, "rmm": 4, "dyn": 7}
-# 연산 (fd, fs1, fs2 [,rm]) : name -> funct7
-F_ARITH = {"fadd.s": 0x00, "fsub.s": 0x04, "fmul.s": 0x08, "fdiv.s": 0x0C}
-# (fd, fs1, fs2) 고정 funct3 : name -> (funct7, funct3)
-F_SGNJ = {"fsgnj.s": (0x10, 0), "fsgnjn.s": (0x10, 1), "fsgnjx.s": (0x10, 2),
-          "fmin.s": (0x14, 0), "fmax.s": (0x14, 1)}
-# 비교 (rd, fs1, fs2) : 결과는 정수 레지스터
-F_CMP = {"feq.s": 2, "flt.s": 1, "fle.s": 0}
-# 단항 : name -> (funct7, rs2, funct3|None(=rm), rd 종류, rs1 종류)
-F_UNARY = {
-    "fsqrt.s": (0x2C, 0, None, "f", "f"),
-    "fcvt.w.s": (0x60, 0, None, "x", "f"), "fcvt.wu.s": (0x60, 1, None, "x", "f"),
-    "fcvt.s.w": (0x68, 0, None, "f", "x"), "fcvt.s.wu": (0x68, 1, None, "f", "x"),
-    "fmv.x.w": (0x70, 0, 0, "x", "f"), "fclass.s": (0x70, 0, 1, "x", "f"),
-    "fmv.w.x": (0x78, 0, 0, "f", "x"),
-    "fmv.x.s": (0x70, 0, 0, "x", "f"), "fmv.s.x": (0x78, 0, 0, "f", "x"),  # 옛 이름
-}
-# R4 (fd, fs1, fs2, fs3 [,rm]) : name -> opcode
-F_FMA = {"fmadd.s": 0x43, "fmsub.s": 0x47, "fnmsub.s": 0x4B, "fnmadd.s": 0x4F}
-OP_FP, OP_LOAD_FP, OP_STORE_FP = 0x53, 0x07, 0x27
-_FCSR_OF = {"csr": "fcsr", "rm": "frm", "flags": "fflags"}
-CSRS.update({"fflags": 0x001, "frm": 0x002, "fcsr": 0x003})
-
 OP_R, OP_IMM, OP_LOAD, OP_STORE = 0x33, 0x13, 0x03, 0x23
 OP_BRANCH, OP_JAL, OP_JALR = 0x63, 0x6F, 0x67
 OP_LUI, OP_AUIPC, OP_SYSTEM = 0x37, 0x17, 0x73
 
 REAL_MNEMONICS = (set(R_OPS) | set(I_ARITH) | set(I_SHIFT) | set(LOADS) |
                   set(STORES) | set(BRANCHES) | set(CSR_REG) | set(CSR_IMM) |
-                  set(FIXED) | {"lui", "auipc", "jal", "jalr"} |
-                  set(F_ARITH) | set(F_SGNJ) | set(F_CMP) | set(F_UNARY) |
-                  set(F_FMA) | {"flw", "fsw"})
+                  set(FIXED) | {"lui", "auipc", "jal", "jalr"})
 
+# 과제 표의 가상 명령 20개 + 배포 예제가 사용하는 csrs, bgtz, bltz
 PSEUDO_MNEMONICS = {
-    "li", "la", "lla", "mv", "nop", "not", "neg", "seqz", "snez", "sltz", "sgtz",
-    "j", "jr", "call", "tail", "ret",
-    "beqz", "bnez", "blez", "bgez", "bltz", "bgtz",
-    "bgt", "ble", "bgtu", "bleu",
-    "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci",
-    "fmv.s", "fneg.s", "fabs.s", "frcsr", "fscsr", "frrm", "fsrm",
-    "frflags", "fsflags",
+    "li", "la", "mv", "nop", "not", "neg", "j", "jr", "call", "ret",
+    "beqz", "bnez", "bgt", "ble", "bgtu", "bleu",
+    "csrr", "csrw", "csrsi", "csrci",
+    "csrs", "bgtz", "bltz",
 }
 
 # 지원하지 않는 확장(오류 메시지를 친절하게 하기 위함)
-UNSUPPORTED_HINT = re.compile(
-    r"^(f[a-z.]+\.d|f[a-z.]+\.q|f[a-z.]+\.h|lr\.|sc\.|amo|c\.|fence\.i|sfence|"
-    r"sret|hfence|hlv|hsv|cbo)")
+UNSUPPORTED_HINT = re.compile(r"^(f[a-z]|lr\.|sc\.|amo|c\.|sret|hfence|hlv|hsv|cbo)")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 2. 오류 / 소스 구조
@@ -157,15 +112,13 @@ class Undefined(AsmError):
 class Stmt:
     """소스 한 문장(명령 또는 지시어)"""
     __slots__ = ("lineno", "src", "op", "args", "section", "offset", "size",
-                 "seq", "li_long", "first_in_line", "out", "bad")
+                 "li_long", "out", "bad")
 
-    def __init__(self, lineno, src, op, args, seq, first_in_line):
+    def __init__(self, lineno, src, op, args):
         self.lineno = lineno
         self.src = src
         self.op = op            # 소문자 니모닉 / 지시어
         self.args = args        # 피연산자 문자열 리스트
-        self.seq = seq          # 전체 문장 순번 (지역 라벨 1b/1f 용)
-        self.first_in_line = first_in_line
         self.section = None
         self.offset = 0
         self.size = 0
@@ -230,41 +183,33 @@ def split_top(s, sep):
     return parts
 
 
-LABEL_RE = re.compile(r"^\s*([A-Za-z_.$][\w.$]*|\d+)\s*:(?!=)")
-SYMBOL_RE = re.compile(r"^[A-Za-z_.$][\w.$]*$")
+LABEL_RE = re.compile(r"^\s*([A-Za-z_.][\w.]*)\s*:")
+SYMBOL_RE = re.compile(r"^[A-Za-z_.][\w.]*$")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 4. 수식 계산기 (C 언어 우선순위)
-#    | ^ & << >> + - * / % 단항(- ~ + !) 괄호, 문자 상수, %hi() %lo() 등
+#    | ^ & << >> + - * / % 단항(- ~ +) 괄호, 문자 상수
 # ═══════════════════════════════════════════════════════════════════════════
 
 _TOK_RE = re.compile(r"""
     \s*(?:
-      (?P<num>0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d+[bf](?![\w.$])|\d+)
-    | (?P<chr>'(?:\\.|\\x[0-9a-fA-F]{1,2}|[^'\\])')
-    | (?P<reloc>%(?:pcrel_hi|pcrel_lo|hi|lo))
-    | (?P<id>[A-Za-z_.$][\w.$]*)
-    | (?P<op><<|>>|[-+*/%&|^~()!])
+      (?P<num>0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)
+    | (?P<chr>'(?:\\.|[^'\\])')
+    | (?P<id>[A-Za-z_.][\w.]*)
+    | (?P<op><<|>>|[-+*/%&|^~()])
     )""", re.X)
 
-_ESC = {"n": 10, "t": 9, "r": 13, "0": 0, "\\": 92, "'": 39, '"': 34,
-        "a": 7, "b": 8, "f": 12, "v": 11, "e": 27}
+_ESC = {"n": 10, "t": 9, "r": 13, "0": 0, "b": 8, "\\": 92, "'": 39, '"': 34}
 
 
 def parse_char_literal(tok):
     body = tok[1:-1]
     if body.startswith("\\"):
         e = body[1:]
-        if e[0] == "x":
-            return int(e[1:], 16)
-        if e[0] in "01234567" and len(e) > 1:
-            return int(e, 8)
         if e in _ESC:
             return _ESC[e]
         raise AsmError(f"알 수 없는 이스케이프 {tok}")
-    if len(body) != 1:
-        raise AsmError(f"잘못된 문자 상수 {tok}")
     return ord(body)
 
 
@@ -283,14 +228,13 @@ def tokenize_expr(s):
 
 class ExprEval:
     """
+    수식 계산기 (C 언어 우선순위). 배포 예제의 상수 수식을 처리하기 위해 필요
+      예) (1 << IRQ_TIMER) | (1 << IRQ_KEY),  SCREEN_H * 512 / 4,  -'a' + 10
     resolve(name) -> (value, is_address)  ; 정의 안 되었으면 Undefined
-    local(ref)    -> (value, True)        ; '1b' / '1f'
     """
 
-    def __init__(self, resolve, local, pc):
+    def __init__(self, resolve):
         self.resolve = resolve
-        self.local = local
-        self.pc = pc
         self.used_address = False
 
     def eval(self, s):
@@ -350,10 +294,10 @@ class ExprEval:
 
     def p_unary(self):
         t = self.peek()
-        if t is not None and self.toks[self.i][0] == "op" and t in "-+~!":
+        if t is not None and self.toks[self.i][0] == "op" and t in "-+~":
             self.take()
             v = self.p_unary()
-            return {"-": -v, "+": v, "~": ~v, "!": int(not v)}[t]
+            return {"-": -v, "+": v, "~": ~v}[t]
         return self.p_atom()
 
     def p_atom(self):
@@ -361,35 +305,14 @@ class ExprEval:
             raise AsmError("수식이 중간에 끝남")
         kind, val = self.take()
         if kind == "num":
-            if val[-1] in "bf" and val[:-1].isdigit():
-                self.used_address = True
-                return self.local(val)
-            return int(val.replace("_", ""), 0)
+            return int(val, 0)
         if kind == "chr":
             return parse_char_literal(val)
         if kind == "id":
-            if val == ".":
-                self.used_address = True
-                return self.pc
             v, is_addr = self.resolve(val)
             if is_addr:
                 self.used_address = True
             return v
-        if kind == "reloc":
-            if self.peek() != "(":
-                raise AsmError(f"{val} 뒤에 ( 가 필요")
-            self.take()
-            v = self.p_or()
-            if self.peek() != ")":
-                raise AsmError(") 가 필요")
-            self.take()
-            if val in ("%hi", "%pcrel_hi"):
-                if val == "%pcrel_hi":
-                    v = v - self.pc
-                return ((v + 0x800) >> 12) & 0xFFFFF
-            # %lo / %pcrel_lo : 하위 12비트 (부호 있는 값)
-            lo = v & 0xFFF
-            return lo - 0x1000 if lo & 0x800 else lo
         if val == "(":
             v = self.p_or()
             if self.peek() != ")":
@@ -449,8 +372,6 @@ def enc_b(off, rs2, rs1, f3, op):
 
 
 def enc_u(imm20, rd, op):
-    if -(1 << 19) <= imm20 < 0:      # lui t0, -1 같은 표기 허용
-        imm20 &= 0xFFFFF
     check_unsigned(imm20, 20, "상위 즉시값")
     return (imm20 << 12) | (rd << 7) | op
 
@@ -476,16 +397,12 @@ def split_hi_lo(v):
 # ═══════════════════════════════════════════════════════════════════════════
 
 SECTIONS = ("text", "data", "bss")
-SECTION_ALIASES = {
-    ".text": "text", ".data": "data", ".bss": "bss",
-    ".rodata": "data", ".sdata": "data", ".srodata": "data", ".sbss": "bss",
-}
-IGNORED_DIRECTIVES = {".type", ".size", ".file", ".ident", ".option",
-                      ".attribute", ".p2alignl", ".cfi_startproc",
-                      ".cfi_endproc", ".loc", ".text_end"}
-FLOAT_SIZES = {".float": 4, ".single": 4, ".double": 8}
-DATA_SIZES = {".dword": 8, ".quad": 8, ".8byte": 8, ".byte": 1, ".half": 2, ".hword": 2, ".short": 2, ".2byte": 2,
-              ".word": 4, ".long": 4, ".4byte": 4, ".int": 4}
+SECTION_DIRECTIVES = {".text": "text", ".data": "data", ".bss": "bss"}
+DATA_SIZES = {".byte": 1, ".half": 2, ".word": 4}
+# 과제에서 "구현하지 않아도 되는 것" 으로 정한 지시어 → '지원하지 않는 지시어' 오류
+UNSUPPORTED_DIRECTIVES = {".section", ".rodata", ".string", ".dword", ".float", ".double",
+                          ".balign", ".p2align", ".org", ".macro", ".endm", ".include",
+                          ".option", ".attribute", ".comm", ".lcomm", ".size", ".type", ".set"}
 
 
 class Assembler:
@@ -499,7 +416,6 @@ class Assembler:
         self.equs = {}            # name -> (expr, lineno)
         self.equ_cache = {}
         self.globals = set()
-        self.local_defs = {}      # "1" -> [(seq, section, offset)]
         self.base = {}
         self.sec_size = {}
         self.sec_align = {s: SECTION_ALIGN for s in SECTIONS}
@@ -514,42 +430,24 @@ class Assembler:
 
     # ── 0단계: 소스 → 문장 리스트 ───────────────────────────────────────────
     def parse(self, source):
-        seq = 0
         self.lines = source.splitlines()
         for lineno, raw in enumerate(self.lines, 1):
             try:
-                line = strip_comment(raw)
-                first = True
-                for piece in split_top(line, ";"):
-                    labels = []
-                    while True:
-                        m = LABEL_RE.match(piece)
-                        if not m:
-                            break
-                        labels.append(m.group(1))
-                        piece = piece[m.end():]
-                    piece = piece.strip()
-                    for lb in labels:
-                        st = Stmt(lineno, raw, ":label", [lb], seq, first)
-                        self.stmts.append(st)
-                        seq += 1
-                        first = False
-                    if not piece:
-                        continue
-                    # NAME = expr  (≡ .equ)
-                    m = re.match(r"^([A-Za-z_.$][\w.$]*)\s*=\s*(.+)$", piece)
-                    if m:
-                        op, args = ".equ", [m.group(1), m.group(2)]
-                    else:
-                        parts = piece.split(None, 1)
-                        op = parts[0].lower()
-                        rest = parts[1] if len(parts) > 1 else ""
-                        args = [a.strip() for a in split_top(rest, ",")] \
-                            if rest.strip() else []
-                    st = Stmt(lineno, raw, op, args, seq, first)
-                    self.stmts.append(st)
-                    seq += 1
-                    first = False
+                piece = strip_comment(raw)
+                while True:                       # 한 줄에 라벨이 여러 개 올 수 있음
+                    m = LABEL_RE.match(piece)
+                    if not m:
+                        break
+                    self.stmts.append(Stmt(lineno, raw, ":label", [m.group(1)]))
+                    piece = piece[m.end():]
+                piece = piece.strip()
+                if not piece:
+                    continue
+                parts = piece.split(None, 1)
+                op = parts[0].lower()
+                rest = parts[1] if len(parts) > 1 else ""
+                args = [x.strip() for x in split_top(rest, ",")] if rest.strip() else []
+                self.stmts.append(Stmt(lineno, raw, op, args))
             except AsmError as e:
                 self.err(lineno, str(e))
 
@@ -560,15 +458,13 @@ class Assembler:
                     "_stack_top": (self.stack_top, False)}
         return {
             "TEXT_START": (self.text_start, False),
-            "_text_start": (self.base["text"], True),
             "_data_start": (self.base["data"], True),
             "_bss_start": (self.base["bss"], True),
             "_bss_end": (self.base["bss"] + self.sec_size["bss"], True),
-            "_end": (self.base["bss"] + self.sec_size["bss"], True),
             "_stack_top": (self.stack_top, False),
         }
 
-    _ADDR_SYMS = {"_text_start", "_data_start", "_bss_start", "_bss_end", "_end"}
+    _ADDR_SYMS = {"_data_start", "_bss_start", "_bss_end"}
 
     def resolve(self, name, stack=()):
         if name in self.labels:
@@ -582,8 +478,7 @@ class Assembler:
             if name in stack:
                 raise AsmError(f".equ '{name}' 이 자기 자신을 참조함")
             expr, _ = self.equs[name]
-            ev = ExprEval(lambda n: self.resolve(n, stack + (name,)),
-                          self.local_never, 0)
+            ev = ExprEval(lambda n: self.resolve(n, stack + (name,)))
             v = ev.eval(expr)
             r = (v, ev.used_address)
             if not ev.used_address or self.symbols_ready:
@@ -598,34 +493,11 @@ class Assembler:
             raise AsmError(f"'{name}' 는 이 자리에 올 수 없음(값이 필요)")
         raise Undefined(name)
 
-    def local_never(self, ref):
-        raise AsmError(f".equ 안에서는 지역 라벨 {ref} 를 쓸 수 없음")
+    def evaluate(self, expr, st=None, pc=0):
+        return ExprEval(self.resolve).eval(expr)
 
-    def make_local(self, seq):
-        def local(ref):
-            num, d = ref[:-1], ref[-1]
-            defs = self.local_defs.get(num, [])
-            if d == "b":
-                cands = [x for x in defs if x[0] < seq]
-                if not cands:
-                    raise AsmError(f"지역 라벨 {ref}: 앞쪽에 '{num}:' 이 없음")
-                s = cands[-1]
-            else:
-                cands = [x for x in defs if x[0] > seq]
-                if not cands:
-                    raise AsmError(f"지역 라벨 {ref}: 뒤쪽에 '{num}:' 이 없음")
-                s = cands[0]
-            if not self.symbols_ready:
-                raise Undefined(ref)
-            return self.base[s[1]] + s[2]
-        return local
-
-    def evaluate(self, expr, st, pc=0):
-        ev = ExprEval(self.resolve, self.make_local(st.seq), pc)
-        return ev.eval(expr)
-
-    def evaluate_ex(self, expr, st, pc=0):
-        ev = ExprEval(self.resolve, self.make_local(st.seq), pc)
+    def evaluate_ex(self, expr, st=None):
+        ev = ExprEval(self.resolve)
         v = ev.eval(expr)
         return v, ev.used_address
 
@@ -636,20 +508,6 @@ class Assembler:
         if r is None:
             raise AsmError(f"잘못된 레지스터 '{s.strip()}'")
         return r
-
-    @staticmethod
-    def freg(s):
-        r = FREGS.get(s.strip().lower())
-        if r is None:
-            raise AsmError(f"잘못된 실수 레지스터 '{s.strip()}'")
-        return r
-
-    @staticmethod
-    def rm(s):
-        v = ROUNDING.get(s.strip().lower())
-        if v is None:
-            raise AsmError(f"알 수 없는 반올림 모드 '{s.strip()}' (rne rtz rdn rup rmm dyn)")
-        return v
 
     def csr(self, s, st):
         name = s.strip().lower()
@@ -698,12 +556,12 @@ class Assembler:
             self.nargs(st, 2)
             st.li_long = self.li_is_long(st)
             return 8 if st.li_long else 4
-        if op in ("la", "lla"):
+        if op == "la":
             return 8
         if op in REAL_MNEMONICS or op in PSEUDO_MNEMONICS:
             return 4
         if UNSUPPORTED_HINT.match(op):
-            raise AsmError(f"지원하지 않는 명령 '{op}' (F/A/C/특권 확장은 범위 밖)")
+            raise AsmError(f"지원하지 않는 명령 '{op}' (실수·원자·압축 명령 등은 과제 범위 밖)")
         raise AsmError(f"알 수 없는 명령 '{op}'")
 
     # ── Pass 1 : 주소 배정 ───────────────────────────────────────────────
@@ -715,12 +573,7 @@ class Assembler:
             st.offset = lc[sec]
             try:
                 if st.op == ":label":
-                    name = st.args[0]
-                    if name.isdigit():
-                        self.local_defs.setdefault(name, []).append(
-                            (st.seq, sec, lc[sec]))
-                    else:
-                        self.define_label(name, sec, lc[sec], st.lineno)
+                    self.define_label(st.args[0], sec, lc[sec], st.lineno)
                     continue
                 if st.op.startswith("."):
                     new_sec = self.directive_pass1(st, sec, lc)
@@ -750,23 +603,15 @@ class Assembler:
 
     def directive_pass1(self, st, sec, lc):
         op, a = st.op, st.args
-        if op in SECTION_ALIASES:
-            return SECTION_ALIASES[op]
-        if op == ".section":
-            if not a:
-                raise AsmError(".section 뒤에 이름이 필요")
-            name = a[0].split()[0]
-            base = "." + name.lstrip(".").split(".")[0]
-            if base not in SECTION_ALIASES:
-                raise AsmError(f"지원하지 않는 섹션 '{name}'")
-            return SECTION_ALIASES[base]
+        if op in SECTION_DIRECTIVES:
+            return SECTION_DIRECTIVES[op]
         if op in (".globl", ".global"):
             if not a:
                 raise AsmError(f"{op} 뒤에 심볼 이름이 필요")
             for s in a:
                 self.globals.add(s.strip())
             return None
-        if op in (".equ", ".set", ".equiv"):
+        if op == ".equ":
             self.nargs(st, 2)
             name = a[0].strip()
             if not SYMBOL_RE.match(name):
@@ -776,9 +621,6 @@ class Assembler:
             if name.lower() in REGS:
                 raise AsmError(f"레지스터 이름 '{name}' 은 .equ 로 쓸 수 없음")
             self.equs[name] = (a[1], st.lineno)
-            return None
-        if op in IGNORED_DIRECTIVES:
-            self.warn(st.lineno, f"지시어 {op} 는 무시함")
             return None
         # ── 크기를 갖는 지시어 ──
         if op in DATA_SIZES:
@@ -791,44 +633,27 @@ class Assembler:
                 self.warn(st.lineno, f"{op} 가 {n}의 배수가 아닌 주소에 놓임 "
                                      f"(오프셋 {lc[sec]:#x}) — .align 을 확인하세요")
             st.size = n * len(a)
-        elif op in FLOAT_SIZES:
-            if sec == "bss":
-                raise AsmError(f".bss 안에서는 {op} 를 쓸 수 없음")
-            if not a:
-                raise AsmError(f"{op} 뒤에 값이 필요")
-            st.size = FLOAT_SIZES[op] * len(a)
-        elif op in (".ascii", ".asciz", ".string"):
+        elif op in (".ascii", ".asciz"):
             if sec == "bss":
                 raise AsmError(f".bss 안에서는 {op} 를 쓸 수 없음")
             if not a:
                 raise AsmError(f"{op} 뒤에 문자열이 필요")
-            total = 0
-            for s in a:
-                total += len(parse_string(s)) + (0 if op == ".ascii" else 1)
-            st.size = total
-        elif op in (".space", ".zero", ".skip"):
-            self.nargs(st, 1, 2)
+            st.size = sum(len(parse_string(s)) + (op == ".asciz") for s in a)
+        elif op == ".space":
+            self.nargs(st, 1)
             n = self.const_eval(a[0], st, op)
             if n < 0:
-                raise AsmError(f"{op} 크기가 음수")
-            if len(a) == 2 and sec == "bss":
-                raise AsmError(".bss 에서는 채움 값을 지정할 수 없음")
+                raise AsmError(".space 크기가 음수")
             st.size = n
-        elif op in (".align", ".p2align", ".balign"):
-            self.nargs(st, 1, 2)
+        elif op == ".align":
+            self.nargs(st, 1)
             k = self.const_eval(a[0], st, op)
-            if op == ".balign":
-                if k <= 0 or k & (k - 1):
-                    raise AsmError(".balign 값은 2의 거듭제곱이어야 함")
-                n = k
-            else:
-                if not 0 <= k <= 12:
-                    raise AsmError(f"{op} {k} 범위 밖 (0~12)")
-                n = 1 << k
+            if not 0 <= k <= 12:
+                raise AsmError(f".align {k} 범위 밖 (0~12)")
+            n = 1 << k
             self.sec_align[sec] = max(self.sec_align[sec], n)
             st.size = (n - lc[sec] % n) % n
-        elif op in (".macro", ".endm", ".include", ".incbin", ".org",
-                    ".comm", ".lcomm"):
+        elif op in UNSUPPORTED_DIRECTIVES:
             raise AsmError(f"지원하지 않는 지시어 '{op}'")
         else:
             raise AsmError(f"알 수 없는 지시어 '{op}'")
@@ -881,41 +706,25 @@ class Assembler:
             n = DATA_SIZES[op]
             buf = bytearray()
             for e in a:
-                v = self.evaluate(e, st, self.base[st.section] + st.offset + len(buf))
+                v = self.evaluate(e, st)
                 lo, hi = -(1 << (8 * n - 1)), (1 << (8 * n)) - 1
                 if not lo <= v <= hi:
                     raise AsmError(f"{op} 값 {v} 가 범위({lo}~{hi})를 벗어남")
                 buf += (v & hi).to_bytes(n, "little")
             st.out.append((st.offset, bytes(buf), None))
-        elif op in FLOAT_SIZES:
-            fmt = "<f" if FLOAT_SIZES[op] == 4 else "<d"
-            buf = bytearray()
-            for e in a:
-                try:
-                    v = float(e.strip())
-                except ValueError:
-                    v = float(self.evaluate(e, st))
-                try:
-                    buf += struct.pack(fmt, v)
-                except OverflowError:
-                    raise AsmError(f"{op} 값 {e} 가 범위를 벗어남")
-            st.out.append((st.offset, bytes(buf), None))
-        elif op in (".ascii", ".asciz", ".string"):
+        elif op in (".ascii", ".asciz"):
             buf = bytearray()
             for s in a:
                 buf += parse_string(s)
-                if op != ".ascii":
+                if op == ".asciz":
                     buf.append(0)
             st.out.append((st.offset, bytes(buf), None))
-        elif op in (".space", ".zero", ".skip"):
+        elif op == ".space":
             if st.section != "bss" and st.size:
-                fill = self.evaluate(a[1], st) & 0xFF if len(a) == 2 else 0
-                st.out.append((st.offset, bytes([fill]) * st.size, None))
-        elif op in (".align", ".p2align", ".balign"):
+                st.out.append((st.offset, bytes(st.size), None))
+        elif op == ".align":
             if st.section != "bss" and st.size:
-                if len(a) == 2:
-                    pad = bytes([self.evaluate(a[1], st) & 0xFF]) * st.size
-                elif st.section == "text" and st.size % 4 == 0 and st.offset % 4 == 0:
+                if st.section == "text" and st.size % 4 == 0 and st.offset % 4 == 0:
                     pad = struct.pack("<I", NOP) * (st.size // 4)  # text 는 nop 로 채움
                 else:
                     pad = bytes(st.size)
@@ -925,10 +734,7 @@ class Assembler:
     def expand(self, st, pc):
         """→ [(32비트 기계어, 설명 문자열)]"""
         op, a = st.op, st.args
-        R, E = self.reg, lambda s: self.evaluate(s, st, pc)
-
-        def target_off(expr, at_pc):
-            return E(expr) - at_pc
+        R, E = self.reg, lambda s: self.evaluate(s, st)
 
         # ── 가상 명령 → 실제 명령 ──
         if op == "nop":
@@ -941,7 +747,7 @@ class Assembler:
             hi, lo = split_hi_lo(v)
             return [(enc_u(hi, rd, OP_LUI), f"lui {_ABI[rd]}, {hi:#x}"),
                     (enc_i(lo, rd, 0, rd, OP_IMM), f"addi {_ABI[rd]}, {_ABI[rd]}, {lo}")]
-        if op in ("la", "lla"):
+        if op == "la":
             self.nargs(st, 2)
             rd = R(a[0])
             delta = to_s32(E(a[1]) - pc)
@@ -957,23 +763,10 @@ class Assembler:
         if op == "neg":
             self.nargs(st, 2)
             return self.real("sub", [a[0], "x0", a[1]], st, pc)
-        if op == "seqz":
-            self.nargs(st, 2)
-            return self.real("sltiu", [a[0], a[1], "1"], st, pc)
-        if op == "snez":
-            self.nargs(st, 2)
-            return self.real("sltu", [a[0], "x0", a[1]], st, pc)
-        if op == "sltz":
-            self.nargs(st, 2)
-            return self.real("slt", [a[0], a[1], "x0"], st, pc)
-        if op == "sgtz":
-            self.nargs(st, 2)
-            return self.real("slt", [a[0], "x0", a[1]], st, pc)
-        if op in ("beqz", "bnez", "blez", "bgez", "bltz", "bgtz"):
+        if op in ("beqz", "bnez", "bltz", "bgtz"):
             self.nargs(st, 2)
             rs, L = a[0], a[1]
             m = {"beqz": ("beq", rs, "x0"), "bnez": ("bne", rs, "x0"),
-                 "blez": ("bge", "x0", rs), "bgez": ("bge", rs, "x0"),
                  "bltz": ("blt", rs, "x0"), "bgtz": ("blt", "x0", rs)}[op]
             return self.real(m[0], [m[1], m[2], L], st, pc)
         if op in ("bgt", "ble", "bgtu", "bleu"):
@@ -992,31 +785,16 @@ class Assembler:
         if op == "call":
             self.nargs(st, 1)
             return self.real("jal", ["ra", a[0]], st, pc)
-        if op == "tail":
-            self.nargs(st, 1)
-            return self.real("jal", ["x0", a[0]], st, pc)
         if op == "csrr":
             self.nargs(st, 2)
             return self.real("csrrs", [a[0], a[1], "x0"], st, pc)
-        if op in ("csrw", "csrs", "csrc"):
+        if op in ("csrw", "csrs"):
             self.nargs(st, 2)
-            return self.real({"csrw": "csrrw", "csrs": "csrrs", "csrc": "csrrc"}[op],
+            return self.real({"csrw": "csrrw", "csrs": "csrrs"}[op],
                              ["x0", a[0], a[1]], st, pc)
-        if op in ("csrwi", "csrsi", "csrci"):
+        if op in ("csrsi", "csrci"):
             self.nargs(st, 2)
             return self.real(op[:3] + "r" + op[3:], ["x0", a[0], a[1]], st, pc)
-        if op in ("fmv.s", "fneg.s", "fabs.s"):
-            self.nargs(st, 2)
-            real = {"fmv.s": "fsgnj.s", "fneg.s": "fsgnjn.s", "fabs.s": "fsgnjx.s"}[op]
-            return self.real(real, [a[0], a[1], a[1]], st, pc)
-        if op in ("frcsr", "frrm", "frflags"):
-            self.nargs(st, 1)
-            return self.real("csrrs", [a[0], _FCSR_OF[op[2:]], "x0"], st, pc)
-        if op in ("fscsr", "fsrm", "fsflags"):
-            self.nargs(st, 1, 2)
-            c = _FCSR_OF[op[2:]]
-            rd, rs = ("x0", a[0]) if len(a) == 1 else (a[0], a[1])
-            return self.real("csrrw", [rd, c, rs], st, pc)
         return self.real(op, a, st, pc)
 
     def real(self, op, a, st, pc):
@@ -1024,7 +802,7 @@ class Assembler:
         R = self.reg
 
         def E(s):
-            return self.evaluate(s, st, pc)
+            return self.evaluate(s, st)
 
         def cnt(*n):
             if len(a) not in n:
@@ -1079,20 +857,9 @@ class Assembler:
             off = E(L) - pc
             return [(enc_j(off, rd, OP_JAL), f"jal {name(rd)}, {off:+d}")]
         if op == "jalr":
-            cnt(1, 2, 3)
-            if len(a) == 1:              # jalr rs  ≡ jalr ra, 0(rs)
-                if "(" in a[0]:
-                    rd, (imm, rs1) = 1, self.mem(a[0], st)
-                else:
-                    rd, imm, rs1 = 1, 0, R(a[0])
-            elif len(a) == 2:
-                rd = R(a[0])
-                if "(" in a[1]:
-                    imm, rs1 = self.mem(a[1], st)
-                else:
-                    imm, rs1 = 0, R(a[1])
-            else:                        # jalr rd, rs1, imm
-                rd, rs1, imm = R(a[0]), R(a[1]), E(a[2])
+            cnt(2)                       # jalr rd, imm(rs1)
+            rd = R(a[0])
+            imm, rs1 = self.mem(a[1], st)
             return [(enc_i(imm, rs1, 0, rd, OP_JALR),
                      f"jalr {name(rd)}, {imm}({name(rs1)})")]
         if op in ("lui", "auipc"):
@@ -1111,54 +878,9 @@ class Assembler:
             check_unsigned(u, 5, "CSR 즉시값(uimm5)")
             return [(enc_i_raw(c, u, CSR_IMM[op], rd, OP_SYSTEM),
                      f"{op} {name(rd)}, {c:#x}, {u}")]
-        # ── F 확장 ──
-        F, fn = self.freg, (lambda r: _FABI[r])
-        if op == "flw":
-            cnt(2)
-            fd = F(a[0])
-            imm, rs1 = self.mem(a[1], st)
-            return [(enc_i(imm, rs1, 2, fd, OP_LOAD_FP), f"flw {fn(fd)}, {imm}({name(rs1)})")]
-        if op == "fsw":
-            cnt(2)
-            fs2 = F(a[0])
-            imm, rs1 = self.mem(a[1], st)
-            return [(enc_s(imm, fs2, rs1, 2, OP_STORE_FP), f"fsw {fn(fs2)}, {imm}({name(rs1)})")]
-        if op in F_ARITH:
-            cnt(3, 4)
-            rm = self.rm(a[3]) if len(a) == 4 else 7
-            fd, f1, f2 = F(a[0]), F(a[1]), F(a[2])
-            return [(enc_r(F_ARITH[op], f2, f1, rm, fd, OP_FP),
-                     f"{op} {fn(fd)}, {fn(f1)}, {fn(f2)}")]
-        if op in F_SGNJ:
-            cnt(3)
-            f7, f3 = F_SGNJ[op]
-            fd, f1, f2 = F(a[0]), F(a[1]), F(a[2])
-            return [(enc_r(f7, f2, f1, f3, fd, OP_FP), f"{op} {fn(fd)}, {fn(f1)}, {fn(f2)}")]
-        if op in F_CMP:
-            cnt(3)
-            rd, f1, f2 = R(a[0]), F(a[1]), F(a[2])
-            return [(enc_r(0x50, f2, f1, F_CMP[op], rd, OP_FP),
-                     f"{op} {name(rd)}, {fn(f1)}, {fn(f2)}")]
-        if op in F_UNARY:
-            f7, rs2, f3, kd, ks = F_UNARY[op]
-            cnt(2) if f3 is not None else cnt(2, 3)
-            rd = F(a[0]) if kd == "f" else R(a[0])
-            rs1 = F(a[1]) if ks == "f" else R(a[1])
-            if f3 is None:
-                f3 = self.rm(a[2]) if len(a) == 3 else 7
-            return [(enc_r(f7, rs2, rs1, f3, rd, OP_FP), f"{op} {a[0]}, {a[1]}")]
-        if op in F_FMA:
-            cnt(4, 5)
-            rm = self.rm(a[4]) if len(a) == 5 else 7
-            fd, f1, f2, f3r = F(a[0]), F(a[1]), F(a[2]), F(a[3])
-            w = (f3r << 27) | enc_r(0, f2, f1, rm, fd, F_FMA[op])
-            return [(w, f"{op} {fn(fd)}, {fn(f1)}, {fn(f2)}, {fn(f3r)}")]
         if op in FIXED:
-            if op == "fence" and a:
-                if [x.lower().replace(" ", "") for x in a] != ["iorw", "iorw"]:
-                    raise AsmError("fence 는 인자 없이(= fence iorw, iorw)만 지원")
-            elif a:
-                raise AsmError(f"'{op}' 는 피연산자가 없음")
+            if a:
+                raise AsmError(f"'{op}' 는 피연산자가 없음 (fence 는 인자 없이만 지원)")
             return [(FIXED[op], op)]
         raise AsmError(f"알 수 없는 명령 '{op}'")
 
@@ -1290,78 +1012,6 @@ class Assembler:
         out += ["", "; SEC: T=.text  D=.data  B=.bss  ==.equ 상수  *=미리 정의된 심볼  G=.globl"]
         return "\n".join(out) + "\n"
 
-    # ── ELF (선택) ───────────────────────────────────────────────────────
-    def elf(self):
-        """PT_LOAD 하나짜리 ELF32 실행 파일 (CPUlator 'Load ELF' 용)"""
-        img = self.image()
-        memsz = (self.base["bss"] + self.sec_size["bss"]) - self.base["text"]
-        memsz = max(memsz, len(img))
-        ehsize, phsize = 52, 32
-        off = 0x1000  # p_offset ≡ p_vaddr (mod p_align)
-        entry = self.labels.get("_start")
-        entry = self.base[entry[0]] + entry[1] if entry else self.base["text"]
-        # 섹션 헤더: null, .text, .data, .bss, .shstrtab, .symtab, .strtab
-        shstr = b"\0.text\0.data\0.bss\0.shstrtab\0.symtab\0.strtab\0"
-        text_len = self.sec_size["text"]
-        data_off = off + (self.base["data"] - self.base["text"])
-        # 심볼 테이블
-        strtab = bytearray(b"\0")
-        syms = [b"\0" * 16]
-        secidx = {"text": 1, "data": 2, "bss": 3}
-        names = sorted(self.labels.items(), key=lambda kv: (kv[0] in self.globals, kv[0]))
-        nlocal = 1
-        for n, (sec, o, _) in names:
-            if n not in self.globals:
-                nlocal += 1
-        for n, (sec, o, _) in names:
-            name_off = len(strtab)
-            strtab += n.encode() + b"\0"
-            bind = 1 if n in self.globals else 0
-            syms.append(struct.pack("<IIIBBH", name_off, self.base[sec] + o, 0,
-                                    (bind << 4) | 0, 0, secidx[sec]))
-        symtab = b"".join(syms)
-        body = bytearray(img)
-        p = off + len(body)
-        p = (p + 3) & ~3
-        shstr_off = p
-        p += len(shstr)
-        p = (p + 3) & ~3
-        sym_off = p
-        p += len(symtab)
-        str_off = p
-        p += len(strtab)
-        p = (p + 3) & ~3
-        sh_off = p
-        shnum = 7
-
-        def sh(name, typ, flags, addr, offset, size, link=0, info=0, align=1, entsz=0):
-            return struct.pack("<IIIIIIIIII", name, typ, flags, addr, offset, size,
-                               link, info, align, entsz)
-        shs = [sh(0, 0, 0, 0, 0, 0),
-               sh(1, 1, 6, self.base["text"], off, text_len, align=4),
-               sh(7, 1, 3, self.base["data"], data_off, self.sec_size["data"], align=16),
-               sh(13, 8, 3, self.base["bss"], data_off + self.sec_size["data"],
-                  self.sec_size["bss"], align=16),
-               sh(18, 3, 0, 0, shstr_off, len(shstr)),
-               sh(28, 2, 0, 0, sym_off, len(symtab), link=6, info=nlocal, align=4, entsz=16),
-               sh(36, 3, 0, 0, str_off, len(strtab))]
-        ehdr = struct.pack("<4sBBBBB7sHHIIIIIHHHHHH", b"\x7fELF", 1, 1, 1, 0, 0,
-                           b"\0" * 7, 2, 243, 1, entry, ehsize, sh_off, 0,
-                           ehsize, phsize, 1, 40, shnum, 4)
-        phdr = struct.pack("<IIIIIIII", 1, off, self.base["text"], self.base["text"],
-                           len(img), memsz, 7, 0x1000)
-        f = bytearray(ehdr + phdr)
-        f += bytes(off - len(f))
-        f += body
-        f += bytes(shstr_off - len(f))
-        f += shstr
-        f += bytes(sym_off - len(f))
-        f += symtab
-        f += strtab
-        f += bytes(sh_off - len(f))
-        f += b"".join(shs)
-        return bytes(f)
-
 
 def enc_i_raw(imm12u, rs1, f3, rd, op):
     """CSR 명령: imm 자리에 부호 없는 12비트 CSR 번호"""
@@ -1377,27 +1027,11 @@ def parse_string(s):
         c = body[i]
         if c == "\\":
             i += 1
-            if i >= len(body):
-                raise AsmError("문자열 끝의 잘못된 \\")
-            e = body[i]
-            if e == "x":
-                m = re.match(r"[0-9a-fA-F]{1,2}", body[i + 1:])
-                if not m:
-                    raise AsmError("\\x 뒤에 16진수가 필요")
-                out.append(int(m.group(0), 16))
-                i += 1 + len(m.group(0))
-                continue
-            if e in "01234567":
-                m = re.match(r"[0-7]{1,3}", body[i:])
-                out.append(int(m.group(0), 8) & 0xFF)
-                i += len(m.group(0))
-                continue
-            if e not in _ESC:
-                raise AsmError(f"알 수 없는 이스케이프 \\{e}")
-            out.append(_ESC[e])
-            i += 1
-            continue
-        out += c.encode("utf-8")
+            if i >= len(body) or body[i] not in _ESC:
+                raise AsmError(f"알 수 없는 이스케이프 \\{body[i] if i < len(body) else ''}")
+            out.append(_ESC[body[i]])
+        else:
+            out += c.encode("utf-8")
         i += 1
     return bytes(out)
 
@@ -1407,14 +1041,11 @@ def parse_string(s):
 # ═══════════════════════════════════════════════════════════════════════════
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="최소 기능 RV32IM 어셈블러")
+    ap = argparse.ArgumentParser(description="RV32IM 어셈블러")
     ap.add_argument("source", help="어셈블리 소스 (.s)")
     ap.add_argument("-o", "--output", help="출력 .bin (기본: 소스이름.bin)")
     ap.add_argument("-l", "--listing", help="출력 .lst (기본: 소스이름.lst)")
     ap.add_argument("--no-listing", action="store_true", help=".lst 를 만들지 않음")
-    ap.add_argument("--elf", nargs="?", const="", default=None,
-                    help="ELF 도 함께 출력 (CPUlator 'Load ELF' 용, 기본: 소스이름.elf)")
-    ap.add_argument("--text-start", type=lambda s: int(s, 0), default=TEXT_START)
     ap.add_argument("-W", "--no-warn", action="store_true", help="경고 숨김")
     args = ap.parse_args(argv)
 
@@ -1426,7 +1057,7 @@ def main(argv=None):
         print(f"rvasm: {e}", file=sys.stderr)
         return 2
 
-    asm = Assembler(text_start=args.text_start)
+    asm = Assembler()
     ok = asm.assemble(src)
     name = os.path.basename(args.source)
     if not args.no_warn:
@@ -1451,11 +1082,6 @@ def main(argv=None):
         with open(out_lst, "w", encoding="utf-8") as f:
             f.write(asm.listing(name))
         made.append(out_lst)
-    if args.elf is not None:
-        out_elf = args.elf or stem + ".elf"
-        with open(out_elf, "wb") as f:
-            f.write(asm.elf())
-        made.append(out_elf)
     print(f"rvasm: {name} → {', '.join(made)}  "
           f"[text {asm.sec_size['text']} B @ {asm.base['text']:#010x}, "
           f"data {asm.sec_size['data']} B @ {asm.base['data']:#010x}, "

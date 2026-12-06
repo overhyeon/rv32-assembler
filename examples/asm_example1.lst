@@ -297,11 +297,9 @@ HEX5_HEX4_BASE           FF200030  =
 KEY_BASE                 FF200050  =
 TIMER_BASE               FF202000  =
 TEXT_START               00010000  *
-_text_start              00010000  *
 _data_start              000102B0  *
 _bss_end                 000102D0  *
 _bss_start               000102D0  *
-_end                     000102D0  *
 _stack_top               00040000  *
 
 ; SEC: T=.text  D=.data  B=.bss  ==.equ 상수  *=미리 정의된 심볼  G=.globl

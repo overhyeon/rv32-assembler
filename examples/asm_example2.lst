@@ -326,11 +326,9 @@ KEY_BASE                 FF200050  =
 JTAG_UART_BASE           FF201000  =
 MTIME_BASE               FF202100  =
 TEXT_START               00010000  *
-_text_start              00010000  *
 _data_start              000102A0  *
 _bss_end                 00010320  *
 _bss_start               00010320  *
-_end                     00010320  *
 _stack_top               00040000  *
 
 ; SEC: T=.text  D=.data  B=.bss  ==.equ 상수  *=미리 정의된 심볼  G=.globl

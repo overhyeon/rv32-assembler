@@ -836,11 +836,9 @@ SW_BASE                  FF200040  =
 JTAG_UART_BASE           FF201000  =
 TIMER_BASE               FF202000  =
 TEXT_START               00010000  *
-_text_start              00010000  *
 _data_start              00010780  *
 _bss_end                 00010950  *
 _bss_start               00010950  *
-_end                     00010950  *
 _stack_top               00040000  *
 
 ; SEC: T=.text  D=.data  B=.bss  ==.equ 상수  *=미리 정의된 심볼  G=.globl

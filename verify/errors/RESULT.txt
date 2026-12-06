@@ -39,7 +39,7 @@ rvasm: 오류 1개 — 출력 파일을 만들지 않음
 rvasm: 오류 1개 — 출력 파일을 만들지 않음
 (종료 코드 1, .bin 생성: 없음)
 ===== errors/09_unknown_instruction.s
-09_unknown_instruction.s:3: 오류: 지원하지 않는 명령 'fadd.d' (F/A/C/특권 확장은 범위 밖)
+09_unknown_instruction.s:3: 오류: 지원하지 않는 명령 'fadd.d' (실수·원자·압축 명령 등은 과제 범위 밖)
     _start: fadd.d fa0, fa1, fa2
 rvasm: 오류 1개 — 출력 파일을 만들지 않음
 (종료 코드 1, .bin 생성: 없음)
