@@ -1,0 +1,153 @@
+; rvasm listing — all_instructions.s
+; .text 00010000     328 B
+; .data 00010150      24 B
+; .bss  00010170      64 B (파일에 없음)
+; .bin  360 B  (= 파일 오프셋 + 0x00010000)
+
+ADDRESS  CODE      SOURCE
+                   # all_instructions.s — 과제 표의 CPU 명령 56개, 가상 명령 20개, 지시어 11개를 모두 한 번씩 쓰는 검증용 소스
+                   #
+                   # 목적: 어셈블한 기계어(all_instructions.lst)를 CPUlator 의 자체 어셈블 결과(Disassembly 창)와
+                   #       한 줄씩 비교해 인코딩이 맞는지 확인한다. (실행용 프로그램이 아니라 인코딩 확인용)
+                   # 실행: python3 rvasm.py verify/all_instructions.s
+
+         =FF200000 .equ    LEDR, 0xFF200000                # .equ
+         =00000064 .equ    SMALL, 100
+00010000           .globl  _start                          # .globl
+
+00010000                   .text                           # .text
+00010000           _start:
+                   # ── R형: RV32I 10개 ───────────────────────────────────────────────
+00010000 00B502B3          add     t0, a0, a1
+00010004 40D60333          sub     t1, a2, a3
+00010008 006293B3          sll     t2, t0, t1
+0001000C 0062A433          slt     s0, t0, t1
+00010010 0062B4B3          sltu    s1, t0, t1
+00010014 00B54733          xor     a4, a0, a1
+00010018 00B557B3          srl     a5, a0, a1
+0001001C 40B55833          sra     a6, a0, a1
+00010020 00B568B3          or      a7, a0, a1
+00010024 00B57933          and     s2, a0, a1
+                   # ── R형: M 확장 8개 ──────────────────────────────────────────────
+00010028 02B509B3          mul     s3, a0, a1
+0001002C 02B51A33          mulh    s4, a0, a1
+00010030 02B52AB3          mulhsu  s5, a0, a1
+00010034 02B53B33          mulhu   s6, a0, a1
+00010038 02B54BB3          div     s7, a0, a1
+0001003C 02B55C33          divu    s8, a0, a1
+00010040 02B56CB3          rem     s9, a0, a1
+00010044 02B57D33          remu    s10, a0, a1
+                   # ── I형: 즉시값 연산 9개 ─────────────────────────────────────────
+00010048 FF010113          addi    sp, sp, -16
+0001004C 7FF52293          slti    t0, a0, 2047
+00010050 80053293          sltiu   t0, a0, -2048
+00010054 7FF54293          xori    t0, a0, 0x7FF
+00010058 0F056293          ori     t0, a0, 0x0F0
+0001005C 0FF57293          andi    t0, a0, 0xFF
+00010060 01F51293          slli    t0, a0, 31
+00010064 01055293          srli    t0, a0, 16
+00010068 40155293          srai    t0, a0, 1
+                   # ── I형: 로드 5개 ────────────────────────────────────────────────
+0001006C FFF10283          lb      t0, -1(sp)
+00010070 00211283          lh      t0, 2(sp)
+00010074 00C12283          lw      t0, 12(sp)
+00010078 00054283          lbu     t0, (a0)                # imm 생략 = 0
+0001007C 06455283          lhu     t0, SMALL(a0)           # .equ 상수 오프셋
+                   # ── S형: 스토어 3개 ──────────────────────────────────────────────
+00010080 FE610FA3          sb      t1, -1(sp)
+00010084 00611123          sh      t1, 2(sp)
+00010088 00612623          sw      t1, 12(sp)
+                   # ── B형: 분기 6개 (앞/뒤 라벨) ──────────────────────────────────
+0001008C           back:
+0001008C 00B50C63          beq     a0, a1, fwd
+00010090 FEB51EE3          bne     a0, a1, back
+00010094 00B54863          blt     a0, a1, fwd
+00010098 FEB55AE3          bge     a0, a1, back
+0001009C 00B56463          bltu    a0, a1, fwd
+000100A0 FEB576E3          bgeu    a0, a1, back
+000100A4           fwd:
+                   # ── U형 2개, J형 1개, jalr ──────────────────────────────────────
+000100A4 FF2002B7          lui     t0, 0xFF200
+000100A8 00000317          auipc   t1, 0
+000100AC FE1FF0EF          jal     ra, back
+000100B0 00008067          jalr    x0, 0(ra)
+                   # ── 시스템 3개 ──────────────────────────────────────────────────
+000100B4 00000073          ecall
+000100B8 00100073          ebreak
+000100BC 0FF0000F          fence
+                   # ── CSR 6개 + mret, wfi ─────────────────────────────────────────
+000100C0 305312F3          csrrw   t0, mtvec, t1
+000100C4 300022F3          csrrs   t0, mstatus, x0
+000100C8 304332F3          csrrc   t0, mie, t1
+000100CC 340FD2F3          csrrwi  t0, mscratch, 31
+000100D0 30046073          csrrsi  x0, mstatus, 8
+000100D4 30047073          csrrci  x0, mstatus, 8
+000100D8 30200073          mret
+000100DC 10500073          wfi
+                   # ── 가상 명령 20개 ──────────────────────────────────────────────
+000100E0 06400513          li      a0, SMALL               # 12비트 안 → addi 1개  ; addi a0, zero, 100
+000100E4 12346337          li      t1, 0x12345FFF          # 12비트 밖, lo 가 음수 → hi 보정 (lui 0x12346 + addi -1)  ; lui t1, 0x12346
+000100E8 FFF30313                                                       ; addi t1, t1, -1
+000100EC 00050593          mv      a1, a0                               ; addi a1, a0, 0
+000100F0 00000013          nop                                          ; addi x0, x0, 0
+000100F4 FFF5C613          not     a2, a1                               ; xori a2, a1, -1
+000100F8 40B006B3          neg     a3, a1                               ; sub a3, zero, a1
+000100FC FA9FF06F          j       fwd                                  ; jal zero, -88
+00010100 00008067          jr      ra                                   ; jalr zero, 0(ra)
+00010104 00008067          ret                                          ; jalr zero, 0(ra)
+00010108 F8050EE3          beqz    a0, fwd                              ; beq a0, zero, -100
+0001010C F80510E3          bnez    a0, back                             ; bne a0, zero, -128
+00010110 F8A5CAE3          bgt     a0, a1, fwd             # → blt a1, a0  ; blt a1, a0, -108
+00010114 F6A5DCE3          ble     a0, a1, back            # → bge a1, a0  ; bge a1, a0, -136
+00010118 F8A5E6E3          bgtu    a0, a1, fwd             # → bltu a1, a0  ; bltu a1, a0, -116
+0001011C F6A5F8E3          bleu    a0, a1, back            # → bgeu a1, a0  ; bgeu a1, a0, -144
+00010120 342022F3          csrr    t0, mcause                           ; csrrs t0, 0x342, zero
+00010124 30529073          csrw    mtvec, t0                            ; csrrw zero, 0x305, t0
+00010128 30046073          csrsi   mstatus, 8                           ; csrrsi zero, 0x300, 8
+0001012C 30047073          csrci   mstatus, 8                           ; csrrci zero, 0x300, 8
+                   # ── 과제 규칙과 일반 어셈블러(GNU as)의 확장 방식이 다른 가상 명령 (CPUlator 비교 시 여기부터 주소가 달라짐)
+00010130 FF2002B7          li      t0, LEDR                # 과제 규칙: lo == 0 이어도 lui + addi (GNU as 는 lui 하나)  ; lui t0, 0xff200
+00010134 00028293                                                       ; addi t0, t0, 0
+00010138 00C000EF          call    func                    # 과제 규칙: jal ra (GNU as 는 auipc + jalr 2개)  ; jal ra, +12
+0001013C 00000517          la      a0, msg                 # auipc + addi (PC 상대, data 위치에 따라 값이 달라짐)  ; auipc a0, 0x0
+00010140 01450513                                                       ; addi a0, a0, 20
+00010144           func:
+00010144 00008067          ret                                          ; jalr zero, 0(ra)
+
+                   # ── 지시어 ──────────────────────────────────────────────────────
+00010148 00000000  (패딩: .data 16바이트 정렬)
+0001014C 00000000  (패딩: .data 16바이트 정렬)
+00010150                   .data                           # .data
+00010150 68 69 00    msg:    .asciz  "hi"                    # .asciz → 68 69 00
+00010153 41 42               .ascii  "AB"                    # .ascii → 41 42 (끝에 0 없음)
+00010155 00 00 00            .align  2                       # .align → 4바이트 경계로
+00010158 78 56 34 12 num:    .word   0x12345678, msg         # .word (값, 라벨 주소)
+0001015C 50 01 01 00
+00010160 34 12       half:   .half   0x1234                  # .half
+00010162 01 FF 41    byte:   .byte   1, 255, 'A'             # .byte
+00010165 00 00 00            .space  3                       # .space → 0 세 바이트
+00010170                   .bss                            # .bss
+00010170           buf:    .space  64                      # 파일에 들어가지 않음
+
+SYMBOLS
+NAME                     VALUE     SEC  G
+_start                   00010000  T    G
+back                     0001008C  T
+fwd                      000100A4  T
+func                     00010144  T
+msg                      00010150  D
+num                      00010158  D
+half                     00010160  D
+byte                     00010162  D
+buf                      00010170  B
+SMALL                    00000064  =
+LEDR                     FF200000  =
+TEXT_START               00010000  *
+_text_start              00010000  *
+_data_start              00010150  *
+_bss_start               00010170  *
+_bss_end                 000101B0  *
+_end                     000101B0  *
+_stack_top               00040000  *
+
+; SEC: T=.text  D=.data  B=.bss  ==.equ 상수  *=미리 정의된 심볼  G=.globl

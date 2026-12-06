@@ -1,0 +1,92 @@
+all_instructions.s : rvasm 기계어 vs CPUlator 자체 어셈블러(Compile and Load) 기계어
+CPUlator 는 .text 를 0x00000000 에 두므로 주소는 rvasm 기준(0x00010000~)으로 표시. 기계어는 PC 상대라 주소와 무관하게 비교 가능
+
+주소        rvasm     CPUlator  결과  소스
+00010000  00B502B3  00B502B3  같음  add     t0, a0, a1
+00010004  40D60333  40D60333  같음  sub     t1, a2, a3
+00010008  006293B3  006293B3  같음  sll     t2, t0, t1
+0001000C  0062A433  0062A433  같음  slt     s0, t0, t1
+00010010  0062B4B3  0062B4B3  같음  sltu    s1, t0, t1
+00010014  00B54733  00B54733  같음  xor     a4, a0, a1
+00010018  00B557B3  00B557B3  같음  srl     a5, a0, a1
+0001001C  40B55833  40B55833  같음  sra     a6, a0, a1
+00010020  00B568B3  00B568B3  같음  or      a7, a0, a1
+00010024  00B57933  00B57933  같음  and     s2, a0, a1
+00010028  02B509B3  02B509B3  같음  mul     s3, a0, a1
+0001002C  02B51A33  02B51A33  같음  mulh    s4, a0, a1
+00010030  02B52AB3  02B52AB3  같음  mulhsu  s5, a0, a1
+00010034  02B53B33  02B53B33  같음  mulhu   s6, a0, a1
+00010038  02B54BB3  02B54BB3  같음  div     s7, a0, a1
+0001003C  02B55C33  02B55C33  같음  divu    s8, a0, a1
+00010040  02B56CB3  02B56CB3  같음  rem     s9, a0, a1
+00010044  02B57D33  02B57D33  같음  remu    s10, a0, a1
+00010048  FF010113  FF010113  같음  addi    sp, sp, -16
+0001004C  7FF52293  7FF52293  같음  slti    t0, a0, 2047
+00010050  80053293  80053293  같음  sltiu   t0, a0, -2048
+00010054  7FF54293  7FF54293  같음  xori    t0, a0, 0x7FF
+00010058  0F056293  0F056293  같음  ori     t0, a0, 0x0F0
+0001005C  0FF57293  0FF57293  같음  andi    t0, a0, 0xFF
+00010060  01F51293  01F51293  같음  slli    t0, a0, 31
+00010064  01055293  01055293  같음  srli    t0, a0, 16
+00010068  40155293  40155293  같음  srai    t0, a0, 1
+0001006C  FFF10283  FFF10283  같음  lb      t0, -1(sp)
+00010070  00211283  00211283  같음  lh      t0, 2(sp)
+00010074  00C12283  00C12283  같음  lw      t0, 12(sp)
+00010078  00054283  00054283  같음  lbu     t0, (a0)
+0001007C  06455283  06455283  같음  lhu     t0, SMALL(a0)
+00010080  FE610FA3  FE610FA3  같음  sb      t1, -1(sp)
+00010084  00611123  00611123  같음  sh      t1, 2(sp)
+00010088  00612623  00612623  같음  sw      t1, 12(sp)
+0001008C  00B50C63  00B50C63  같음  beq     a0, a1, fwd
+00010090  FEB51EE3  FEB51EE3  같음  bne     a0, a1, back
+00010094  00B54863  00B54863  같음  blt     a0, a1, fwd
+00010098  FEB55AE3  FEB55AE3  같음  bge     a0, a1, back
+0001009C  00B56463  00B56463  같음  bltu    a0, a1, fwd
+000100A0  FEB576E3  FEB576E3  같음  bgeu    a0, a1, back
+000100A4  FF2002B7  FF2002B7  같음  lui     t0, 0xFF200
+000100A8  00000317  00000317  같음  auipc   t1, 0
+000100AC  FE1FF0EF  FE1FF0EF  같음  jal     ra, back
+000100B0  00008067  00008067  같음  jalr    x0, 0(ra)
+000100B4  00000073  00000073  같음  ecall
+000100B8  00100073  00100073  같음  ebreak
+000100BC  0FF0000F  0FF0000F  같음  fence
+000100C0  305312F3  305312F3  같음  csrrw   t0, mtvec, t1
+000100C4  300022F3  300022F3  같음  csrrs   t0, mstatus, x0
+000100C8  304332F3  304332F3  같음  csrrc   t0, mie, t1
+000100CC  340FD2F3  340FD2F3  같음  csrrwi  t0, mscratch, 31
+000100D0  30046073  30046073  같음  csrrsi  x0, mstatus, 8
+000100D4  30047073  30047073  같음  csrrci  x0, mstatus, 8
+000100D8  30200073  30200073  같음  mret
+000100DC  10500073  10500073  같음  wfi
+000100E0  06400513  06400513  같음  li      a0, SMALL
+000100E4  12346337  12346337  같음  li      t1, 0x12345FFF
+000100E8  FFF30313  FFF30313  같음  li      t1, 0x12345FFF
+000100EC  00050593  00050593  같음  mv      a1, a0
+000100F0  00000013  00000013  같음  nop
+000100F4  FFF5C613  FFF5C613  같음  not     a2, a1
+000100F8  40B006B3  40B006B3  같음  neg     a3, a1
+000100FC  FA9FF06F  FA9FF06F  같음  j       fwd
+00010100  00008067  00008067  같음  jr      ra
+00010104  00008067  00008067  같음  ret
+00010108  F8050EE3  F8050EE3  같음  beqz    a0, fwd
+0001010C  F80510E3  F80510E3  같음  bnez    a0, back
+00010110  F8A5CAE3  F8A5CAE3  같음  bgt     a0, a1, fwd
+00010114  F6A5DCE3  F6A5DCE3  같음  ble     a0, a1, back
+00010118  F8A5E6E3  F8A5E6E3  같음  bgtu    a0, a1, fwd
+0001011C  F6A5F8E3  F6A5F8E3  같음  bleu    a0, a1, back
+00010120  342022F3  342022F3  같음  csrr    t0, mcause
+00010124  30529073  30529073  같음  csrw    mtvec, t0
+00010128  30046073  30046073  같음  csrsi   mstatus, 8
+0001012C  30047073  30047073  같음  csrci   mstatus, 8
+00010130  FF2002B7  FF2002B7  같음  li      t0, LEDR
+00010134  00028293  008000EF  다름  li      t0, LEDR
+00010138  00C000EF  14000513  다름  call    func
+0001013C  00000517  00008067  다름  la      a0, msg
+00010140  01450513  41006968  다름  la      a0, msg
+00010144  00008067  00000042  다름  ret
+
+총 82개 중 77개 같음
+다른 부분(0x10134~)은 과제 규칙과 GNU as 의 가상 명령 확장 방식 차이:
+  li t0, LEDR : 과제 규칙은 lo==0 이어도 lui+addi, GNU as 는 lui 하나 → 이후 주소가 4바이트씩 당겨짐
+  call func   : 과제 규칙은 jal ra 1개, CPUlator 링커는 거리가 가까워 jal ra 로 줄임 (주소 차이로 오프셋만 다름)
+  la a0, msg  : 과제 규칙은 PC 상대 auipc+addi, CPUlator 링커는 msg 주소(0x140)가 작아 addi a0, zero, 0x140 한 개로 줄임

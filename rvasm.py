@@ -157,7 +157,7 @@ class Undefined(AsmError):
 class Stmt:
     """소스 한 문장(명령 또는 지시어)"""
     __slots__ = ("lineno", "src", "op", "args", "section", "offset", "size",
-                 "seq", "li_long", "first_in_line", "out")
+                 "seq", "li_long", "first_in_line", "out", "bad")
 
     def __init__(self, lineno, src, op, args, seq, first_in_line):
         self.lineno = lineno
@@ -171,6 +171,7 @@ class Stmt:
         self.size = 0
         self.li_long = None     # li 가 2명령으로 확장되는가 (Pass 1 에서 결정)
         self.out = []           # Pass 2 결과: [(offset, bytes, 설명)]
+        self.bad = False        # Pass 1 에서 오류가 난 문장 (Pass 2 에서 다시 보고하지 않음)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -734,6 +735,7 @@ class Assembler:
                     self.warn(st.lineno, "명령이 4바이트 경계에 있지 않음 (.align 2 필요)")
                 lc[sec] += st.size
             except AsmError as e:
+                st.bad = True
                 self.err(st.lineno, str(e))
         self.sec_size = dict(lc)
 
@@ -857,7 +859,7 @@ class Assembler:
     # ── Pass 2 : 인코딩 ──────────────────────────────────────────────────
     def pass2(self):
         for st in self.stmts:
-            if st.op == ":label":
+            if st.op == ":label" or st.bad:
                 continue
             try:
                 if st.op.startswith("."):
